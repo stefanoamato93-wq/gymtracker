@@ -80,7 +80,9 @@ keep the list clean.)
 At the top of History a **Training consistency** card shows how regularly you
 train: a continuous week grid (columns = weeks, rows = Mon–Sun) that **starts
 from the week of your earliest logged workout** (not a fixed window) and runs to
-the current week. Month labels sit on top, and to make month boundaries precise
+the current week. The grid is horizontally scrollable and **opens scrolled to
+the latest weeks** (the right end, including the current week), so the most
+recent boxes show straight away. Month labels sit on top, and to make month boundaries precise
 **each day is an outer box tinted by its month**, with the shade alternating
 month to month (light grey / lighter grey), so the change of month reads per-day
 even mid-week. A **smaller inner square is filled only on days you trained**,
@@ -154,8 +156,9 @@ For each exercise:
   (the last remaining set can't be deleted). The **+** below the sets adds a new
   one. The +/− stepper buttons no longer trigger iOS double-tap zoom when tapped
   quickly (all buttons use `touch-action: manipulation`). The weight steppers move
-  by the **kg step** chosen at the top of the editor (see below); reps always move
-  by 1. Weight is clamped to 0..`KG_MAX` (999) and shown to at most 2 decimals.
+  by this exercise's own **kg step** (the selector sits on the exercise card, next
+  to "Weight and reps per set", see below); reps always move by 1. Weight is
+  clamped to 0..`KG_MAX` (999) and shown to at most 2 decimals.
 - **Prefill from last time on the exercise dropdown** — picking an exercise in a
   card **you haven't typed into yet** fills its sets with the **weights and reps
   you logged last time** for that exercise (one row per set from that session).
@@ -189,16 +192,31 @@ For each exercise:
 - **+ Add exercise** adds another (dropdown selection, same as above).
 - **Workout note** at the bottom for the whole session.
 
-At the top of the editor, next to Date and Program, a **kg step** selector picks
-how much the per-set weight **+/−** buttons move: **0,5 / 1 / 2,5 / 5 kg**
-(2,5 is the default). It applies to every set of every exercise, takes effect
-immediately mid-session (no reopening), and is **remembered on this device only**
-(`localStorage` key `gymKgStep`, same scope as the view preference, deliberately
-**not** synced), so each device keeps its own step. Changing it never alters a
-weight already entered, and the ⤴ next-target suggestion keeps its own fixed
-2,5 kg increment (`SUGGEST_KG_STEP`) regardless.
+**kg step is per exercise.** Each exercise card has its own **kg step** selector
+(on the card, beside "Weight and reps per set") that picks how much that
+exercise's per-set weight **+/−** buttons move: **0,5 / 1 / 2,5 / 5 kg**. This
+lets you keep a coarse step on big lifts (e.g. 5 kg on squat) and a fine one on
+small ones (e.g. 0,5 kg on lateral raise) in the same session. A choice takes
+effect immediately on that card (no reopening) and is **remembered on this
+device only**, keyed by exercise name (`localStorage` key `gymKgStepByEx`), so
+the next time you log that movement it opens at your step. An exercise with no
+remembered step falls back to the **global default** (`gymKgStep`), which is just
+the last step you picked anywhere, so a device that always uses one increment
+still only sets it once. Both keys are deliberately **not** synced, so each
+device keeps its own steps. Changing a step never alters a weight already
+entered, and the ⤴ next-target suggestion keeps its own fixed 2,5 kg increment
+(`SUGGEST_KG_STEP`) regardless.
 
 Tap **Save workout** (or **Save** in the header). **Delete** removes the session.
+
+**The editor survives a page reload.** If a workout is open and the page
+reloads (an iOS pull-to-refresh, a browser restart, a crash), it **re-opens
+automatically with your in-progress edits intact** instead of dropping the
+session. The open editor is stashed device-locally (`localStorage` key
+`gymOpenEditor`) as you edit and flushed just before the page unloads; it is
+cleared the moment you save, delete, or close the editor, so a reload only
+restores a session you were actually in the middle of. The stash is device-local
+and never synced.
 
 **Save as new program** (below Save workout) turns **the exercise list currently
 on screen** into a new program, so a session you started from a base scheda and
@@ -350,19 +368,40 @@ Invoke-RestMethod "$base/gymTracker/programs.json"   # just the programs
   workout-editor name field is a `<select>` built by `fullExLib()`, which unions
   exercises done in past workouts + program exercises + `DEFAULT_EXLIB` + custom
   `EXLIB`. Picking **➕ Add new…** prompts for a name and remembers it in `EXLIB`.
-- **Per-set weight/reps steppers**: `setBoxHtml()` renders each set row as two
-  `.stp` steppers. Each button carries its increment in `data-d`, read by the
-  delegated click handler in `wireExerciseCard()`. The kg buttons (`.kg-step`) are
-  stamped with the **current `kgStep`** at render time; the reps buttons
-  (`.rep-step`) are fixed at ±1.
-- **kg step preference**: `kgStep` (default `KG_STEP_DEFAULT` 2,5) is validated
-  against `KG_STEP_OPTIONS` `[0.5, 1, 2.5, 5]` and persisted device-locally in
-  `localStorage` under `gymKgStep`. `setKgStep(v)` stores it and re-stamps
-  `data-d` on every `.kg-step` button already on screen, so a mid-session change
-  applies without re-rendering; a failed write still leaves it applied for the
-  session. Deliberately **not** in the Firebase payload. The `#woKgStep` segmented
-  control in the editor header is wired in `renderWorkoutEditor()`. To add a step
-  option, extend `KG_STEP_OPTIONS`.
+- **Per-set weight/reps steppers**: `setBoxHtml(reps, kg, si, done, step)` renders
+  each set row as two `.stp` steppers. Each button carries its increment in
+  `data-d`, read by the delegated click handler in `wireExerciseCard()`. The kg
+  buttons (`.kg-step`) are stamped with the **exercise's own `step`** (passed in by
+  `exerciseCardHtml`, and by `cardKgStep(card)` for sets added later); the reps
+  buttons (`.rep-step`) are fixed at ±1.
+- **Per-exercise kg step**: the step is chosen **per exercise**, not once for the
+  whole editor. `KG_STEP_OPTIONS` is `[0.5, 1, 2.5, 5]`. State lives in two
+  device-local keys (never synced): `gymKgStep` holds the **global default**
+  (`kgStep`, default `KG_STEP_DEFAULT` 2,5) and `gymKgStepByEx` holds a
+  `{ exerciseNameLower: step }` map of **per-exercise overrides** (`kgStepByEx`).
+  `resolveKgStep(name)` returns the per-name step if set, else the global default;
+  it decides the active button and the steppers' `data-d` when a card renders.
+  Each card has its own `.seg.exc-kgstep` selector (built in `exerciseCardHtml`,
+  inside `.sets-head` next to `.sets-lab`). Its click handler in
+  `wireExerciseCard()` calls `setKgStepForEx(name, v)` (remembers it by name **and**
+  updates the global default) then `applyCardKgStep(card, step)` to re-stamp that
+  card's active button and every `.kg-step` `data-d` live, no re-render. Changing
+  the exercise name re-resolves the step via `applyCardKgStep(card, resolveKgStep(name))`
+  in the `.exc-name` change handler. `cardKgStep(card)` reads a card's current step
+  (from its active button) for `applySuggestionToCard` and the add-set handler. To
+  add a step option, extend `KG_STEP_OPTIONS`.
+- **Keep the editor open across a reload**: the open workout editor is stashed in
+  `localStorage` under `gymOpenEditor` (`{ isNew, w, snapshot }`, device-local,
+  never synced). `persistOpenEditor()` writes it (guarded by `workoutModalOpen()`,
+  storing `collectWorkoutFromEditor()` plus the dirty-check `workoutSnapshot`);
+  `openWorkout`/`openNewWorkout` call it on open and set `woIsNew`, delegated
+  `input`/`change`/`click` listeners on `#woBody` call the 300 ms-debounced
+  `scheduleOpenEditorSave()`, and `visibilitychange`/`pagehide`/`beforeunload`
+  flush it. `restoreOpenEditor()` (called at the end of `init()`, after `setView`)
+  re-renders + re-opens the editor from the stash and restores the exact dirty
+  state. `clearOpenEditor()` runs from `closeModal('workoutModal')`, so saving,
+  deleting, discarding, or backdrop-closing all drop the stash. To stash a
+  different modal too, generalise the `kind` field (currently workout-only).
 - **Prefill an untouched card**: `cardIsUntouched(card)` is true only when every
   set row has empty reps and weight 0. `prefillCardFromLast(card, name)` (called
   from the `.exc-name` change handler) bails on an empty/`__new__`/stretch name, a
@@ -453,7 +492,11 @@ Invoke-RestMethod "$base/gymTracker/programs.json"   # just the programs
   contains the 1st of a month. Cell/label sizing and the month shades
   (`.hm-cell.m0` / `.m1`) live in the `.hm-*` CSS. Streak is computed by walking
   weeks back with `weekHas(mondayDate)` and skips an empty in-progress current
-  week so it does not reset mid-week.
+  week so it does not reset mid-week. The `.hm-weeks` container is
+  `overflow-x:auto` and the columns run oldest→newest, so `renderHistory` scrolls
+  it to its right end after render (`scrollLeft = scrollWidth`, immediately plus
+  once more on `requestAnimationFrame` for layout settle, the same pattern the
+  Load chart uses) so the latest weeks are visible on open instead of the oldest.
 - **`.row2` layout**: the Date/Program editor row is `display:flex`; its
   children use `flex:1 1 0; min-width:0`. The native **`<input type="date">`**
   also gets `-webkit-appearance:none; appearance:none` (plus a fixed `height`)

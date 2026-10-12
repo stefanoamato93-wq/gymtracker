@@ -207,11 +207,11 @@ select.date-in { height: 41px; }
 .row2 > * { flex: 1 1 0; min-width: 0; }
 .row2 .date-in { max-width: 100%; }
 
-/* kg-step picker in the workout editor (device-local preference) */
-.kgstep-row { display: flex; align-items: center; gap: 10px; margin-top: 11px; }
-.kgstep-row .field-label { margin: 0; flex-shrink: 0; }
-.seg.kgstep-seg { flex: 1; display: flex; }
-.seg.kgstep-seg button { flex: 1 1 0; padding: 6px 4px; font-size: 13px; }
+/* Per-exercise kg-step picker (device-local preference, remembered by exercise) */
+.sets-head { display: flex; align-items: center; justify-content: space-between; gap: 7px 10px; margin-bottom: 6px; flex-wrap: wrap; }
+.sets-head .sets-lab { margin-bottom: 0; }
+.seg.exc-kgstep { padding: 2px; flex-shrink: 0; }
+.seg.exc-kgstep button { padding: 4px 10px; font-size: 12px; min-width: 32px; }
 
 /* Exercise card in workout editor */
 .exc {
@@ -588,7 +588,7 @@ select.exc-name.empty { color: var(--secondary); font-weight: 600; }
 // ============================================================
 // CONFIG
 // ============================================================
-const VERSION = 5;
+const VERSION = 6;
 // Bodyweight used as the "load" weight for 0 kg sets (bodyweight moves, holds,
 // bands), so calisthenics contribute to the Load metric instead of counting 0.
 // Load metrics only; stored weights, the kg roll, last/best hints and the
@@ -609,20 +609,53 @@ let viewMode = 'history';             // 'history' | 'load' | 'programs'
 try { const v = localStorage.getItem('gymView'); if (v === 'programs' || v === 'history' || v === 'load') viewMode = v; } catch (e) {}
 
 // Weight-stepper increment: a device-local UI preference (same scope as gymView,
-// never synced to the cloud), so each device keeps its own step.
+// never synced to the cloud). There is a global default (the last step chosen)
+// plus an optional per-exercise override remembered by exercise name, so each
+// movement can keep its own granularity (e.g. 5 on squat, 0.5 on lateral raise).
 const LS_KGSTEP = 'gymKgStep';
+const LS_KGSTEP_BY_EX = 'gymKgStepByEx';
 const KG_STEP_OPTIONS = [0.5, 1, 2.5, 5];
 const KG_STEP_DEFAULT = 2.5, KG_MAX = 999;
 let kgStep = KG_STEP_DEFAULT;
 try { const s = parseFloat(localStorage.getItem(LS_KGSTEP)); if (KG_STEP_OPTIONS.includes(s)) kgStep = s; } catch (e) {}
-function setKgStep(v) {
+let kgStepByEx = {};
+try { const m = JSON.parse(localStorage.getItem(LS_KGSTEP_BY_EX)); if (m && typeof m === 'object') kgStepByEx = m; } catch (e) {}
+
+const exStepKey = name => (name || '').trim().toLowerCase();
+
+// Resolve the step for an exercise: its own remembered step, else the global default.
+function resolveKgStep(name) {
+  const k = exStepKey(name);
+  const v = k ? parseFloat(kgStepByEx[k]) : NaN;
+  return KG_STEP_OPTIONS.includes(v) ? v : kgStep;
+}
+
+// Read the step a card is currently showing (from its active selector button).
+function cardKgStep(card) {
+  const b = card && card.querySelector('.exc-kgstep button.active');
+  const v = b ? parseFloat(b.dataset.v) : NaN;
+  return KG_STEP_OPTIONS.includes(v) ? v : kgStep;
+}
+
+// Persist a chosen step: remember it for this exercise (by name) and make it the
+// new global default for exercises that have no preference of their own yet.
+function setKgStepForEx(name, v) {
   const s = parseFloat(v);
   if (!KG_STEP_OPTIONS.includes(s)) return;
   kgStep = s;
   // A failed write (private mode, quota) still leaves the step applied this session.
   try { localStorage.setItem(LS_KGSTEP, String(s)); } catch (e) {}
-  document.querySelectorAll('#excList .kg-step').forEach(b => {
-    b.dataset.d = String(b.classList.contains('dn') ? -kgStep : kgStep);
+  const k = exStepKey(name);
+  if (k) { kgStepByEx[k] = s; try { localStorage.setItem(LS_KGSTEP_BY_EX, JSON.stringify(kgStepByEx)); } catch (e) {} }
+}
+
+// Reflect a card's step on its selector buttons and its +/- weight steppers.
+function applyCardKgStep(card, step) {
+  if (!card) return;
+  const seg = card.querySelector('.exc-kgstep');
+  if (seg) seg.querySelectorAll('button').forEach(x => x.classList.toggle('active', parseFloat(x.dataset.v) === step));
+  card.querySelectorAll('.kg-step').forEach(btn => {
+    btn.dataset.d = String(btn.classList.contains('dn') ? -step : step);
   });
 }
 
@@ -1286,6 +1319,14 @@ function renderHistory() {
     if (c.dataset.date) toast(fmtDate(c.dataset.date));
     openWorkout(c.dataset.id);
   }));
+  // The week grid runs oldest -> newest and overflows to the right, so open it
+  // scrolled to the end so the latest weeks (incl. the current one) are visible.
+  const hmScroller = viewEl.querySelector('.hm-weeks');
+  if (hmScroller) {
+    const toEnd = () => { hmScroller.scrollLeft = hmScroller.scrollWidth; };
+    toEnd();
+    requestAnimationFrame(toEnd);   // after layout settles
+  }
 }
 
 // Training load for one exercise = sum of (kg × reps) over its completed sets.
@@ -1486,21 +1527,66 @@ function buildWorkoutFromProgram(prog) {
 // changed and auto-save instead of silently dropping the edits.
 let workoutSnapshot = null, programSnapshot = null;
 
+// Keep the open workout editor alive across a page reload (e.g. iOS pull-to-
+// refresh), so a logging session is not dropped. Device-local only, never synced.
+// We stash the in-progress editor contents plus the dirty-check snapshot, then
+// re-open on the next load. Cleared whenever the editor is closed/saved/deleted.
+const LS_OPEN_EDITOR = 'gymOpenEditor';
+let woIsNew = false;              // whether the open editor is a brand-new workout
+let openEditorTimer = null;
+
+function workoutModalOpen() {
+  const m = document.getElementById('workoutModal');
+  return !!m && !m.classList.contains('hidden');
+}
+function persistOpenEditor() {
+  if (!workoutModalOpen()) return;
+  try {
+    const w = collectWorkoutFromEditor();
+    localStorage.setItem(LS_OPEN_EDITOR, JSON.stringify({ isNew: woIsNew, w, snapshot: workoutSnapshot }));
+  } catch (e) {}
+}
+function scheduleOpenEditorSave() {
+  clearTimeout(openEditorTimer);
+  openEditorTimer = setTimeout(persistOpenEditor, 300);
+}
+function clearOpenEditor() {
+  clearTimeout(openEditorTimer);
+  try { localStorage.removeItem(LS_OPEN_EDITOR); } catch (e) {}
+}
+function restoreOpenEditor() {
+  let st = null;
+  try { st = JSON.parse(localStorage.getItem(LS_OPEN_EDITOR)); } catch (e) { st = null; }
+  if (!st || !st.w) return false;
+  const w = normalizeWorkout(st.w);
+  editingWorkoutId = w.id;
+  woIsNew = !!st.isNew;
+  renderWorkoutEditor(w, woIsNew);
+  showModal('workoutModal');
+  // Restore the exact dirty state captured before the reload.
+  workoutSnapshot = (typeof st.snapshot === 'string') ? st.snapshot : JSON.stringify(collectWorkoutFromEditor());
+  return true;
+}
+
 function openWorkout(id) {
   const w = id && WORKOUTS[id] ? normalizeWorkout(WORKOUTS[id]) : null;
   if (!w) return;
   editingWorkoutId = w.id;
+  woIsNew = false;
   renderWorkoutEditor(w, false);
   showModal('workoutModal');
   workoutSnapshot = JSON.stringify(collectWorkoutFromEditor());
+  persistOpenEditor();
 }
 
 function openNewWorkout(prog) {
   const w = buildWorkoutFromProgram(prog);
   editingWorkoutId = w.id;
+  woIsNew = true;
   renderWorkoutEditor(w, true);
   showModal('workoutModal');
   workoutSnapshot = JSON.stringify(collectWorkoutFromEditor());
+  persistOpenEditor();
 }
 
 function renderWorkoutEditor(w, isNew) {
@@ -1523,12 +1609,6 @@ function renderWorkoutEditor(w, isNew) {
           </select>
         </div>
       </div>
-      <div class="kgstep-row">
-        <div class="field-label">kg step</div>
-        <div class="seg kgstep-seg" id="woKgStep">
-          ${KG_STEP_OPTIONS.map(v => `<button type="button" data-v="${v}" class="${v === kgStep ? 'active' : ''}">${trimNum(v)}</button>`).join('')}
-        </div>
-      </div>
     </div>
     <div id="excList">${w.exercises.map((e, i) => exerciseCardHtml(e, i)).join('')}</div>
     <button class="add-btn" id="woAddEx">+ Add exercise</button>
@@ -1545,13 +1625,6 @@ function renderWorkoutEditor(w, isNew) {
   document.getElementById('woAddEx').addEventListener('click', () => addExerciseRow());
   document.getElementById('woSaveBtn').addEventListener('click', saveWorkout);
   document.getElementById('woSaveAsProg').addEventListener('click', saveWorkoutAsProgram);
-  const stepSeg = document.getElementById('woKgStep');
-  stepSeg.addEventListener('click', e => {
-    const b = e.target.closest('button[data-v]');
-    if (!b) return;
-    setKgStep(b.dataset.v);
-    stepSeg.querySelectorAll('button').forEach(x => x.classList.toggle('active', parseFloat(x.dataset.v) === kgStep));
-  });
   wireExerciseList();
   // refresh "last" hints relative to date/program changes is not needed; hints use history
 }
@@ -1571,7 +1644,8 @@ function exerciseCardHtml(e, idx) {
   const reps = e.sets.length ? e.sets : [''];
   const weights = reps.map((_, i) => Array.isArray(e.weights) && e.weights[i] != null ? e.weights[i] : (e.kg || 0));
   const setsDone = reps.map((_, i) => Array.isArray(e.setsDone) ? !!e.setsDone[i] : !!e.done);
-  const setsHtml = reps.map((r, si) => setBoxHtml(r, weights[si], si, setsDone[si])).join('');
+  const step = resolveKgStep(e.name);
+  const setsHtml = reps.map((r, si) => setBoxHtml(r, weights[si], si, setsDone[si], step)).join('');
   const excluded = !!e.excluded;
   const done = setsDone.length ? setsDone.every(Boolean) : !!e.done;
   const suggest = suggestHtml(e.name);
@@ -1589,7 +1663,12 @@ function exerciseCardHtml(e, idx) {
       <div class="exc-last">${exHintHtml(e.name)}</div>
       <div class="exc-suggest${suggest ? '' : ' empty'}">${suggest}</div>
       <div class="sets-wrap">
-        <div class="sets-lab">Weight and reps per set</div>
+        <div class="sets-head">
+          <span class="sets-lab">Weight and reps per set</span>
+          <div class="seg exc-kgstep" title="Weight +/- step (per exercise)">
+            ${KG_STEP_OPTIONS.map(v => `<button type="button" data-v="${v}" class="${v === step ? 'active' : ''}">${trimNum(v)}</button>`).join('')}
+          </div>
+        </div>
         <div class="sets-row">
           ${setsHtml}
           <div class="set-ctrl">
@@ -1602,7 +1681,8 @@ function exerciseCardHtml(e, idx) {
     </div>`;
 }
 
-function setBoxHtml(reps, kg, si, done) {
+function setBoxHtml(reps, kg, si, done, step) {
+  const st = KG_STEP_OPTIONS.includes(step) ? step : kgStep;
   const kgVal = (kg === '' || kg == null) ? '0' : esc(trimNum(kg));
   const repVal = (reps === '' || reps == null) ? '' : esc(reps);
   const on = !!done;
@@ -1610,9 +1690,9 @@ function setBoxHtml(reps, kg, si, done) {
     <span class="sn">${si + 1}</span>
     <div class="set-field"><label>kg</label>
       <div class="stp">
-        <button class="stp-btn dn kg-step" type="button" data-d="${-kgStep}" aria-label="Decrease weight">−</button>
+        <button class="stp-btn dn kg-step" type="button" data-d="${-st}" aria-label="Decrease weight">−</button>
         <input class="set-kg" inputmode="decimal" value="${kgVal}">
-        <button class="stp-btn up kg-step" type="button" data-d="${kgStep}" aria-label="Increase weight">+</button>
+        <button class="stp-btn up kg-step" type="button" data-d="${st}" aria-label="Increase weight">+</button>
       </div>
     </div>
     <div class="set-field"><label>reps</label>
@@ -1704,10 +1784,11 @@ function syncExerciseDone(card) {
 function applySuggestionToCard(card, arr) {
   const setsRow = card.querySelector('.sets-row');
   const ctrl = setsRow.querySelector('.set-ctrl');
+  const step = cardKgStep(card);
   setsRow.querySelectorAll('.set-box').forEach(b => b.remove());
   arr.forEach((s, i) => {
     const div = document.createElement('div');
-    div.innerHTML = setBoxHtml(s.reps, s.kg, i, false);
+    div.innerHTML = setBoxHtml(s.reps, s.kg, i, false, step);
     setsRow.insertBefore(div.firstElementChild, ctrl);
   });
   renumberSets(setsRow);
@@ -1757,6 +1838,7 @@ function wireExerciseCard(card) {
     nameIn.classList.toggle('empty', !nameIn.value);
     updateLastHint(card, nameIn.value);
     updateSuggest(card, nameIn.value);
+    applyCardKgStep(card, resolveKgStep(nameIn.value));   // adopt the new exercise's remembered step
     prefillCardFromLast(card, nameIn.value);
     card.querySelector('.exc-progress').setAttribute('aria-label', `View ${nameIn.value || 'exercise'} progression`);
   });
@@ -1779,6 +1861,16 @@ function wireExerciseCard(card) {
   });
 
   wireDragHandle(card);
+
+  // Per-exercise weight +/- step selector.
+  const stepSeg = card.querySelector('.exc-kgstep');
+  if (stepSeg) stepSeg.addEventListener('click', e => {
+    const b = e.target.closest('button[data-v]');
+    if (!b) return;
+    const step = parseFloat(b.dataset.v);
+    setKgStepForEx(card.querySelector('.exc-name').value, step);
+    applyCardKgStep(card, step);
+  });
 
   const setsRow = card.querySelector('.sets-row');
   const ctrl = setsRow.querySelector('.set-ctrl');
@@ -1818,7 +1910,7 @@ function wireExerciseCard(card) {
     const n = boxes.length;
     const lastKg = n ? boxes[n - 1].querySelector('.set-kg').value : '0';
     const div = document.createElement('div');
-    div.innerHTML = setBoxHtml('', lastKg, n, false);
+    div.innerHTML = setBoxHtml('', lastKg, n, false, cardKgStep(card));
     setsRow.insertBefore(div.firstElementChild, ctrl);
     renumberSets(setsRow);
     syncExerciseDone(card);   // a fresh un-done set un-completes the exercise
@@ -2116,7 +2208,10 @@ function deleteProgram() {
 // MODAL + TOAST helpers
 // ============================================================
 function showModal(id) { document.getElementById(id).classList.remove('hidden'); }
-function closeModal(id) { document.getElementById(id).classList.add('hidden'); }
+function closeModal(id) {
+  document.getElementById(id).classList.add('hidden');
+  if (id === 'workoutModal') clearOpenEditor();
+}
 
 // Read the program editor form (mirrors what saveProgram persists) for dirty checks.
 function readProgramEditor() {
@@ -2321,7 +2416,16 @@ function init() {
   document.getElementById('confirmSave').addEventListener('click', () => { const a = confirmActions; hideConfirm(); if (a && a.save) a.save(); });
   document.getElementById('confirmDiscard').addEventListener('click', () => { const a = confirmActions; hideConfirm(); if (a && a.discard) a.discard(); });
   document.getElementById('confirmKeep').addEventListener('click', hideConfirm);
+  // Keep the stashed open-editor state fresh while editing, and flush it right
+  // before the page goes away, so a reload re-opens the same session.
+  const woBody = document.getElementById('woBody');
+  if (woBody) ['input', 'change', 'click'].forEach(evt =>
+    woBody.addEventListener(evt, () => { if (workoutModalOpen()) scheduleOpenEditorSave(); }));
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') persistOpenEditor(); });
+  window.addEventListener('pagehide', persistOpenEditor);
+  window.addEventListener('beforeunload', persistOpenEditor);
   setView(viewMode);
+  restoreOpenEditor();   // re-open a workout left open before a reload
   // Offline fallback: if the cloud never connects, still run the one-time
   // past-series migration locally (the online path is handled by onRemote*).
   setTimeout(() => {
