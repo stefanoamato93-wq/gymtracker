@@ -1565,7 +1565,20 @@ function restoreOpenEditor() {
   showModal('workoutModal');
   // Restore the exact dirty state captured before the reload.
   workoutSnapshot = (typeof st.snapshot === 'string') ? st.snapshot : JSON.stringify(collectWorkoutFromEditor());
+  scrollToFirstOpenExercise();
   return true;
+}
+
+// On reopen, jump to the first exercise not yet completed.
+function scrollToFirstOpenExercise() {
+  if (!workoutModalOpen()) return;
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    const body = document.getElementById('woBody');
+    const card = body && body.querySelector('#excList .exc:not(.done)');
+    if (!card) return;
+    const top = card.getBoundingClientRect().top - body.getBoundingClientRect().top + body.scrollTop - 8;
+    body.scrollTop = Math.max(0, top);
+  }));
 }
 
 function openWorkout(id) {
@@ -2421,7 +2434,10 @@ function init() {
   const woBody = document.getElementById('woBody');
   if (woBody) ['input', 'change', 'click'].forEach(evt =>
     woBody.addEventListener(evt, () => { if (workoutModalOpen()) scheduleOpenEditorSave(); }));
-  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') persistOpenEditor(); });
+  document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') persistOpenEditor();
+  else scrollToFirstOpenExercise();   // app brought back from background
+});
   window.addEventListener('pagehide', persistOpenEditor);
   window.addEventListener('beforeunload', persistOpenEditor);
   setView(viewMode);
