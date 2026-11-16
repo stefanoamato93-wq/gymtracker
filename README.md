@@ -69,7 +69,7 @@ The header has three tabs: **History** (default), **Load**, and **Programs**.
 
 ### History (default view)
 A reverse-chronological list of every workout, grouped by month. Each card is
-kept minimal: the program badge (**A = red-tinted**, **B = blue**, matching the
+kept minimal: the program badge (each program has its own colour, matching the
 consistency calendar), the date (day), and a completion meta. The meta shows the
 **exercise count** normally, **`✓ N/M done`** while a session is partly done, and
 **`✓ done`** with a **green left accent** when every exercise in the session is
@@ -86,7 +86,9 @@ recent boxes show straight away. Month labels sit on top, and to make month boun
 **each day is an outer box tinted by its month**, with the shade alternating
 month to month (light grey / lighter grey), so the change of month reads per-day
 even mid-week. A **smaller inner square is filled only on days you trained**,
-coloured by program (**red = A**, **blue = B**, **green = other/none**).
+coloured by program (**A red, B blue, C orange, D purple, E teal, F pink,
+G yellow, H brown**; other names get a stable colour from PROG_COLORS; green only
+when no program is set). The legend lists the programs shown in the grid.
 **Tapping a trained day** shows that session's date as a toast and opens the
 workout. Below the grid three pills summarise **trainings in the last 30 days**,
 **total sessions**, and the **current week streak** (consecutive weeks with at
@@ -485,7 +487,7 @@ Invoke-RestMethod "$base/gymTracker/programs.json"   # just the programs
   **dynamic**: `start` is the Monday of the earliest workout's week (falls back
   to ~8 weeks when there's no data), and `WEEKS` runs to the current week
   (capped at 104). Each cell is an **outer box** with class `m0`/`m1` by
-  `month % 2` (the alternating month shade) plus `on`/`pa`/`pb` when trained; the
+  `month % 2` (the alternating month shade) plus `on` and `pcN` (program colour index from `progColorIndex`) when trained; the
   inner `<span class="hm-in">` is the coloured training square. Trained cells get
   `clk` + `data-id`/`data-date`; `renderHistory` wires `.hm-cell.clk` clicks to
   `toast(date)` + `openWorkout(id)`. Month labels are emitted at the column that

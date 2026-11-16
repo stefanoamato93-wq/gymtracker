@@ -873,7 +873,32 @@ function monthLabel(iso) { const [y,m]=iso.split('-').map(Number); return new Da
 function newWorkoutId() { return 'w_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5); }
 function programByName(name) { return PROGRAMS.find(p => p.name === name); }
 function programById(id) { return PROGRAMS.find(p => p.id === id); }
-function badgeClass(name) { const n = (name || '').trim().toUpperCase(); if (n === 'A') return 'a'; if (n === 'B') return 'b'; return ''; }
+// Program colours: A red, B blue, C orange, D purple, E teal, F pink, G yellow, H brown.
+// Single letters map by letter; any other name gets a stable colour from its text.
+const PROG_COLORS = [
+  { bg: '#f7cccc', fg: '#9c1a1a', solid: '#e02222' },
+  { bg: '#bcd5f2', fg: '#14385e', solid: '#2f74c0' },
+  { bg: '#fde0bf', fg: '#8a4a00', solid: '#f08a00' },
+  { bg: '#e3d0f5', fg: '#5a2a86', solid: '#8e44c9' },
+  { bg: '#c4ece8', fg: '#0d5c55', solid: '#1aa597' },
+  { bg: '#fbd0e2', fg: '#8c1c4f', solid: '#e0447f' },
+  { bg: '#f3e6a6', fg: '#6b5800', solid: '#c9a400' },
+  { bg: '#e6d3c4', fg: '#5e3a20', solid: '#9a6239' }
+];
+(function injectProgColorCss() {
+  const css = PROG_COLORS.map((c, i) =>
+    `.prog-badge.pc${i}, .pick-chip .pc-badge.pc${i} { background:${c.bg}; color:${c.fg}; }` +
+    `.hm-cell.pc${i} .hm-in { background:${c.solid}; }`).join('\n');
+  const s = document.createElement('style'); s.textContent = css; document.head.appendChild(s);
+})();
+function progColorIndex(name) {
+  const n = (name || '').trim().toUpperCase();
+  if (!n) return -1;
+  if (n.length === 1 && n >= 'A' && n <= 'Z') return (n.charCodeAt(0) - 65) % PROG_COLORS.length;
+  let h = 0; for (let i = 0; i < n.length; i++) h = (h * 31 + n.charCodeAt(i)) >>> 0;
+  return h % PROG_COLORS.length;
+}
+function badgeClass(name) { const i = progColorIndex(name); return i < 0 ? '' : 'pc' + i; }
 
 // Weight for one set. Legacy records without a weights array use the exercise-level kg.
 function weightForSet(exercise, index) {
@@ -1182,6 +1207,7 @@ function ymdLocal(d) {
 function renderConsistency(list) {
   // latest program + workout id logged per day (for colouring A vs B and tap-to-open)
   const progByDate = {}, idByDate = {};
+  const progsShown = [];   // programs seen in the grid, for the legend
   list.forEach(w => { if (!(w.date in progByDate)) { progByDate[w.date] = w.program; idByDate[w.date] = w.id; } });
 
   const today = new Date(); today.setHours(0, 0, 0, 0);
@@ -1236,7 +1262,9 @@ function renderConsistency(list) {
       if (on) {
         count++;
         const p = (progByDate[key] || '').trim().toUpperCase();
-        cls += p === 'A' ? ' on pa clk' : p === 'B' ? ' on pb clk' : ' on clk';
+        const pci = badgeClass(p);
+        cls += pci ? ` on ${pci} clk` : ' on clk';
+        if (p && !progsShown.includes(p)) progsShown.push(p);
         extra = ` data-id="${esc(idByDate[key])}" data-date="${key}"`;
       }
       const title = on ? `${key}${progByDate[key] ? ' · ' + progByDate[key] : ''}` : key;
@@ -1275,9 +1303,7 @@ function renderConsistency(list) {
       </div>
       <div class="hm-legend">
         <span class="sw" style="background:#e3e6ea;"></span><span class="sw" style="background:#b3b8c1;margin-left:-3px;"></span> months
-        <span class="sw" style="background:#e02222;margin-left:8px;"></span> A
-        <span class="sw" style="background:#2f74c0;"></span> B
-        <span class="sw" style="background:var(--success);"></span> other
+        ${progsShown.sort().map((p, i) => `<span class="sw" style="background:${PROG_COLORS[progColorIndex(p)].solid};${i === 0 ? 'margin-left:8px;' : ''}"></span> ${esc(p)}`).join('\n        ')}
       </div>
     </div>`;
 }
