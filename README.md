@@ -77,13 +77,20 @@ The header has four tabs: **History** (default), **Load**, **Programs** and
   **vs 7 days / vs 30 days / vs 1 year** deltas. Since v8 the deltas are
   **moving average vs moving average**: average on the latest day minus the
   average on the latest logged day on or before (latest − N days).
-- **Moving-average settings** (v8), under the chart: window **3 / 5 / 7 / 14 /
-  30 days** and type **Simple** (mean of the entries in the N calendar days
-  ending on each day) or **Exponential** (alpha = 2/(N+1) per day; a gap of g
-  days counts as g steps). Default 7 days, Simple. Saved in Firebase
-  `gymTracker/weightSettings` `{days, type}` so every device uses the same one
-  (cache `gymWeightMA`). Code: `WT_MA`, `cleanMa`, `setWeightMa`,
-  `weightAvgMap(dates)`; the chart, deltas, readout and export all use it.
+- **Moving average** (v9): simple only (mean of the entries in the N calendar
+  days ending on each day); the exponential option of v8 was dropped.
+  **Each chart period has its own window and its own chips**
+  (`WT_MA_PRESETS`): 1M = 3/5/7d (default 3), 3M = 5/7/14d (default 7),
+  1Y = 7/14/30d (default 14), All = 30/60/90d (default 30, `WT_MA_DEFAULT`).
+  Switching period re-renders the whole tab, so the deltas, chart line, legend,
+  readout and Excel export all use that period's window.
+  The dashed **+** chip asks for any number of days (1-365); typed values
+  are added to the chips of every period (`custom`), selected for the current
+  one, and removable with their small × (a period using a removed value goes
+  back to its default). Saved in Firebase `gymTracker/weightSettings`
+  `{ byRange:{'1M','3M','1Y','All'}, custom:[days] }` (cache `gymWeightMA`;
+  older `{days,type}` values are ignored). Code: `WT_MA`, `cleanMa`, `maDays`,
+  `maChips`, `pickMaDays`, `addMaDays`, `removeMaDays`, `weightAvgMap(dates)`.
 - **⬇ Export Excel** (v8): real `.xlsx` built in the browser with SheetJS
   (loaded from cdn.sheetjs.com on first click, needs internet). One sheet
   "Weight": Date (dd/mm/yyyy), Weight (kg), moving average with the current

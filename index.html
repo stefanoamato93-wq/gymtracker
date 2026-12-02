@@ -502,7 +502,11 @@ select.exc-name.empty { color: var(--secondary); font-weight: 600; }
 .wt-ma { border-top: 0.5px solid var(--input-bg); margin-top: 12px; padding-top: 10px; }
 .wt-ma-row { display: flex; align-items: center; gap: 8px; margin-bottom: 7px; }
 .wt-ma-row .lab { font-size: 12px; font-weight: 700; color: var(--secondary); flex: 0 0 82px; }
-.wt-ma-row .seg button { padding: 4px 9px; font-size: 12px; }
+.wt-chips { display: flex; flex-wrap: wrap; gap: 6px; flex: 1; }
+.wt-chip { display: inline-flex; align-items: center; gap: 4px; background: var(--input-bg); color: var(--secondary); font-size: 13px; font-weight: 700; padding: 6px 11px; border-radius: 14px; cursor: pointer; touch-action: manipulation; user-select: none; -webkit-user-select: none; }
+.wt-chip.active { background: var(--primary); color: #fff; }
+.wt-chip.add { color: var(--primary); background: var(--card); border: 1px dashed var(--primary); padding: 5px 12px; }
+.wt-chip .x { font-style: normal; font-size: 15px; line-height: 1; opacity: .75; padding-left: 2px; }
 .wt-export { display: block; width: 100%; margin-top: 12px; border: none; background: var(--card); color: var(--primary); font-size: 15px; font-weight: 700; padding: 12px; border-radius: var(--radius); cursor: pointer; }
 .wt-export:active { background: var(--input-bg); }
 .wt-del { border: none; background: none; color: var(--danger); font-size: 20px; width: 36px; height: 30px; cursor: pointer; }
@@ -632,7 +636,7 @@ select.exc-name.empty { color: var(--secondary); font-weight: 600; }
 // ============================================================
 // CONFIG
 // ============================================================
-const VERSION = 8;
+const VERSION = 9;
 // Bodyweight used as the "load" weight for 0 kg sets (bodyweight moves, holds,
 // bands), so calisthenics contribute to the Load metric instead of counting 0.
 // Load metrics only; stored weights, the kg roll, last/best hints and the
@@ -1591,38 +1595,49 @@ function dateOnOrBefore(dates, iso) {
 }
 
 // Moving-average settings, synced to gymTracker/weightSettings (same on every device).
-const WT_MA_DAYS = [3, 5, 7, 14, 30];
-const WT_MA_TYPES = [['sma', 'Simple'], ['ema', 'Exponential']];
-let WT_MA = { days: 7, type: 'sma' };
+// Simple moving average only. Each chart period has its own window and its own
+// suggested chips; days typed with "+" are added to every period's chips.
+const WT_MA_PRESETS = { '1M': [3, 5, 7], '3M': [5, 7, 14], '1Y': [7, 14, 30], 'All': [30, 60, 90] };
+const WT_MA_DEFAULT = { '1M': 3, '3M': 7, '1Y': 14, 'All': 30 };
+const WT_MA_MAXDAYS = 365;
+let WT_MA = { byRange: Object.assign({}, WT_MA_DEFAULT), custom: [] };
+function okDays(v) { const n = Math.round(Number(v)); return n >= 1 && n <= WT_MA_MAXDAYS ? n : null; }
 function cleanMa(o) {
-  const d = Number(o && o.days), t = o && o.type;
-  return { days: WT_MA_DAYS.includes(d) ? d : 7, type: (t === 'ema' || t === 'sma') ? t : 'sma' };
+  const out = { byRange: Object.assign({}, WT_MA_DEFAULT), custom: [] };
+  if (o && Array.isArray(o.custom)) out.custom = [...new Set(o.custom.map(okDays).filter(Boolean))].sort((a, b) => a - b);
+  if (o && o.byRange && typeof o.byRange === 'object')
+    Object.keys(WT_MA_DEFAULT).forEach(k => { const d = okDays(o.byRange[k]); if (d) out.byRange[k] = d; });
+  return out;
 }
 try { WT_MA = cleanMa(JSON.parse(localStorage.getItem('gymWeightMA') || '{}')); } catch (e) {}
-function setWeightMa(patch) {
-  WT_MA = cleanMa(Object.assign({}, WT_MA, patch));
+function maDays() { return WT_MA.byRange[wtRange] || WT_MA_DEFAULT[wtRange] || 7; }
+function maChips() { return [...new Set([...(WT_MA_PRESETS[wtRange] || []), ...WT_MA.custom, maDays()])].sort((a, b) => a - b); }
+function storeWeightMa() {
   try { localStorage.setItem('gymWeightMA', JSON.stringify(WT_MA)); } catch (e) {}
   if (window.fb && window.fb.ready) window.fb.setWeightSettings(WT_MA);
   render();
 }
-function maLabel() { return `${WT_MA.days}-day ${WT_MA.type === 'ema' ? 'exponential' : 'simple'} average`; }
-// { iso: avg } for every logged day, using WT_MA.
-//  sma: mean of the entries in the N calendar days ending on that day.
-//  ema: exponential average, alpha = 2/(N+1) per day, gaps of g days weigh as g steps.
+function pickMaDays(d) { WT_MA.byRange[wtRange] = d; storeWeightMa(); }
+function addMaDays() {
+  const v = prompt(`Moving average over how many days? (1-${WT_MA_MAXDAYS})`, '');
+  if (v == null) return;
+  const d = okDays(String(v).replace(',', '.'));
+  if (!d) { toast(`Type a number from 1 to ${WT_MA_MAXDAYS}`); return; }
+  if (!WT_MA.custom.includes(d)) WT_MA.custom = [...WT_MA.custom, d].sort((a, b) => a - b);
+  WT_MA.byRange[wtRange] = d; storeWeightMa();
+}
+function removeMaDays(d) {
+  WT_MA.custom = WT_MA.custom.filter(x => x !== d);
+  Object.keys(WT_MA.byRange).forEach(k => { if (WT_MA.byRange[k] === d && !(WT_MA_PRESETS[k] || []).includes(d)) WT_MA.byRange[k] = WT_MA_DEFAULT[k]; });
+  storeWeightMa();
+}
+function maLabel() { return `${maDays()}-day average`; }
+// { iso: avg } for every logged day: mean of the entries in the N calendar
+// days ending on that day (N = window of the selected chart period).
 function weightAvgMap(dates) {
   const out = {};
   if (!dates.length) return out;
-  const N = WT_MA.days;
-  if (WT_MA.type === 'ema') {
-    const k = 2 / (N + 1);
-    let ema = WEIGHTS[dates[0]], prevT = isoToMs(dates[0]);
-    dates.forEach(d => {
-      const t = isoToMs(d), g = Math.max(1, Math.round((t - prevT) / 86400000));
-      const a = 1 - Math.pow(1 - k, g);
-      ema = ema + a * (WEIGHTS[d] - ema); prevT = t; out[d] = ema;
-    });
-    return out;
-  }
+  const N = maDays();
   let j = 0, sum = 0;
   const ts = dates.map(isoToMs);
   for (let i = 0; i < dates.length; i++) {
@@ -1694,13 +1709,12 @@ function renderWeight() {
       <div class="wt-legend"><span><i class="sw raw"></i>daily</span><span><i class="sw avg"></i>${esc(maLabel())}</span></div>
       <div class="stats-foot" id="wtRangeStats"></div>
       <div class="wt-ma">
-        <div class="wt-ma-row"><span class="lab">Average over</span>
-          <div class="seg" id="wtMaDays">${WT_MA_DAYS.map(d => `<button data-d="${d}" class="${d === WT_MA.days ? 'active' : ''}">${d}d</button>`).join('')}</div></div>
-        <div class="wt-ma-row"><span class="lab">Type</span>
-          <div class="seg" id="wtMaType">${WT_MA_TYPES.map(([k, l]) => `<button data-t="${k}" class="${k === WT_MA.type ? 'active' : ''}">${l}</button>`).join('')}</div></div>
-        <div class="wt-note">${WT_MA.type === 'ema'
-          ? `Exponential: recent days weigh more (factor 2/(${WT_MA.days}+1) per day).`
-          : `Simple: plain mean of the weights logged in the last ${WT_MA.days} days.`}</div>
+        <div class="wt-ma-row"><span class="lab">Average (${esc(wtRange)})</span>
+          <div class="wt-chips" id="wtMaDays">${maChips().map(d => {
+            const custom = WT_MA.custom.includes(d) && !(WT_MA_PRESETS[wtRange] || []).includes(d);
+            return `<span class="wt-chip ${d === maDays() ? 'active' : ''}" data-d="${d}">${d}d${custom ? `<i class="x" data-x="${d}" aria-label="remove">×</i>` : ''}</span>`;
+          }).join('')}<span class="wt-chip add" id="wtMaAdd" aria-label="add days">+</span></div></div>
+        <div class="wt-note">Mean of the weights logged in the last ${maDays()} days. Each period keeps its own window.</div>
       </div>
     </div>`;
 
@@ -1729,11 +1743,14 @@ function wireWeightView() {
   dt.addEventListener('change', () => { const v = WEIGHTS[dt.value]; if (v != null) inp.value = fmtKg(v); });
   viewEl.querySelectorAll('#wtRange button').forEach(b => b.addEventListener('click', () => {
     wtRange = b.dataset.r; try { localStorage.setItem('gymWeightRange', wtRange); } catch (e) {}
-    viewEl.querySelectorAll('#wtRange button').forEach(x => x.classList.toggle('active', x === b));
-    drawWeightChart();
+    render();   // deltas, chips and chart all follow the period's own window
   }));
-  viewEl.querySelectorAll('#wtMaDays button').forEach(b => b.addEventListener('click', () => setWeightMa({ days: Number(b.dataset.d) })));
-  viewEl.querySelectorAll('#wtMaType button').forEach(b => b.addEventListener('click', () => setWeightMa({ type: b.dataset.t })));
+  viewEl.querySelectorAll('#wtMaDays .wt-chip[data-d]').forEach(c => c.addEventListener('click', e => {
+    const x = e.target.closest('[data-x]');
+    if (x) { removeMaDays(Number(x.dataset.x)); return; }
+    pickMaDays(Number(c.dataset.d));
+  }));
+  const addC = document.getElementById('wtMaAdd'); if (addC) addC.addEventListener('click', addMaDays);
   const ex = document.getElementById('wtExport'); if (ex) ex.addEventListener('click', exportWeightXlsx);
   viewEl.querySelectorAll('.wt-del').forEach(b => b.addEventListener('click', () => {
     const d = b.dataset.d;
