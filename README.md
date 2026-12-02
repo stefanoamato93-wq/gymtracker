@@ -65,7 +65,40 @@ seed it on first run). JSON = data is syncing.
 
 ## Using it
 
-The header has three tabs: **History** (default), **Load**, and **Programs**.
+The header has four tabs: **History** (default), **Load**, **Programs** and
+**Weight**.
+
+### Weight (body-weight log, v7, Dec 2026)
+- **Log weight** card at the top: date (today by default, can backfill a past
+  day), a kg field (prefilled with today's value or the last one, accepts `75,2`
+  or `75.2`), **−/+** buttons (0.1 kg) and **Save**. Saving a date that already
+  has a value overwrites it (one value per day).
+- Summary card: latest weight and its date, plus **vs 7 days / vs 30 days /
+  vs 1 year** deltas (compared with the latest entry on or before that day).
+- **Trend** chart (SVG): light line = daily values, blue line = 7-day moving
+  average (mean of the entries in the 7 calendar days ending on each point).
+  Range **1M / 3M / 1Y / All** (remembered on the device, `gymWeightRange`).
+  Tap or drag on the chart to read a day (date, kg, average). Min / average /
+  max pills for the range below it.
+- **Recent entries**: the last 20 days, each with a red × to delete (asks first).
+- The **+ New workout** button is hidden on this tab.
+- History was seeded on 2 Dec 2026 from the Apple Health export
+  (`HKQuantityTypeIdentifierBodyMass`, source fatsecret): **1,233 days, 12 Jun
+  2022 to 1 Dec 2026**, one value per day. Source files kept in
+  `Kiro Playground\Personal Health\health-export_2026-12-02` and
+  `weight_history_2026-12-02.json`.
+
+#### Siri Shortcut ("Peso")
+The Shortcut writes straight to Firebase, no app needed:
+1. **Ask for Input** (Chiedi input), type **Number**, prompt "Quanto pesi?".
+2. **Format Date** (Formatta data) on **Current Date**, custom format `yyyy-MM-dd`.
+3. **Get Contents of URL** (Ottieni contenuti dell'URL):
+   `https://groceries-d6616-default-rtdb.europe-west1.firebasedatabase.app/gymTracker/weight.json`,
+   method **PATCH**, body **JSON**, one field: key = *Formatted Date*, value =
+   *Provided Input* (Number or Text both work, the app cleans `"75,2"`).
+4. Optional: **Show Notification** "Salvato".
+Name it **Peso** and say "Ehi Siri, Peso". Test from PowerShell:
+`Invoke-RestMethod -Method Patch -Uri "$base/gymTracker/weight.json" -Body '{"2026-12-02":75.4}' -ContentType application/json`.
 
 ### History (default view)
 A reverse-chronological list of every workout, grouped by month. Each card is
@@ -321,7 +354,17 @@ set so nothing is lost. Completion rolls up: set → exercise (`done`) → sessi
   `groceries-d6616`, under a separate top-level node `gymTracker`.
 - Node layout: `gymTracker/workouts/<id>`, `gymTracker/programs` (array),
   `gymTracker/exLib` (array of custom exercise names), `gymTracker/meta` (object
-  holding one-time migration flags).
+  holding one-time migration flags), `gymTracker/weight` (`{ 'YYYY-MM-DD': kg }`,
+  body-weight log; values may arrive as strings from Siri, `cleanWeights()` /
+  `parseKg()` normalise them to numbers 20..300 kg, 1 decimal, and drop bad keys).
+- Weight code: block "WEIGHT" just above `setView()` (`renderWeight`,
+  `wireWeightView`, `saveWeightEntry`, `drawWeightChart`). Local cache key
+  `gymWeights`. Transport: `fb.setWeight(date,kg)`, `fb.removeWeight(date)`,
+  `fb.setWeights(obj)`, hook `window.onRemoteWeight` (does not re-render while the
+  kg/date field has focus).
+- **Reset keeps the weight history**: `fb.removeAll()` nulls only `workouts`,
+  `programs`, `exLib`, `meta`. Backup JSON now includes `weight`; Import replaces
+  the weight history only when the JSON has a `weight` object.
 - **Security rules required** — see the deploy section above. If reads/writes
   401, the `gymTracker` rule is missing.
 - The module is a thin transport exposing `window.fb`:

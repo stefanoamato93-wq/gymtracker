@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <title>Gym</title>
@@ -10,7 +10,7 @@
 * { margin: 0; padding: 0; box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 /* Prevent iOS double-tap-to-zoom on rapid taps of steppers / controls
    (Safari ignores user-scalable=no, so kill the double-tap gesture here). */
-button, .stepper, .stp, .set-mini, .rep-plus, .exc-progress, .exc-done { touch-action: manipulation; }
+html, body, button, input, .stepper, .stp, .set-mini, .rep-plus, .exc-progress, .exc-done { touch-action: manipulation; }
 :root {
   --bg: #f2f2f7; --card: #fff; --primary: #007aff; --danger: #ff3b30;
   --success: #34c759; --text: #1c1c1e; --secondary: #8e8e93;
@@ -463,6 +463,40 @@ select.exc-name.empty { color: var(--secondary); font-weight: 600; }
 .progress-table th { color: var(--secondary); font-size: 10px; text-transform: uppercase; letter-spacing: .3px; }
 
 /* autocomplete datalist is native; nothing extra needed */
+
+/* Weight tab */
+.wt-date { margin-left: auto; font-size: 16px; border: none; background: var(--input-bg); color: var(--text); border-radius: 9px; padding: 4px 8px; font-family: inherit; }
+.wt-row { display: flex; align-items: stretch; gap: 8px; }
+.wt-step { flex: 0 0 44px; height: 48px; border: 1px solid var(--border); background: var(--card); color: var(--primary); font-size: 24px; font-weight: 600; border-radius: 12px; cursor: pointer; }
+.wt-step:active { background: var(--input-bg); }
+.wt-field { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; background: var(--input-bg); border-radius: 12px; padding: 0 12px; }
+.wt-field input { flex: 1; min-width: 0; width: 100%; border: none; background: transparent; font-size: 24px; font-weight: 800; color: var(--text); text-align: center; outline: none; font-family: inherit; }
+.wt-field span { font-size: 15px; font-weight: 700; color: var(--secondary); }
+.wt-save { flex: 0 0 auto; border: none; background: var(--primary); color: #fff; font-size: 16px; font-weight: 700; padding: 0 16px; border-radius: 12px; cursor: pointer; }
+.wt-save:active { opacity: .85; }
+.wt-d.up { color: #c2410c; } .wt-d.down { color: #15803d; }
+.wt-range button { padding: 4px 10px; font-size: 12px; }
+.wt-readout { font-size: 12.5px; color: var(--secondary); text-align: center; margin: -4px 0 6px; min-height: 16px; }
+.wt-readout b { color: var(--text); }
+.wt-chart { width: 100%; }
+.wt-chart svg { display: block; touch-action: pan-y; user-select: none; -webkit-user-select: none; }
+.wt-grid { stroke: var(--input-bg); stroke-width: 1; }
+.wt-ylab, .wt-xlab { font-size: 10px; fill: var(--secondary); font-weight: 600; }
+.wt-ylab { text-anchor: end; }
+.wt-raw { fill: none; stroke: #9db9db; stroke-width: 1.2; stroke-linejoin: round; }
+.wt-dot { fill: #9db9db; }
+.wt-avg { fill: none; stroke: var(--primary); stroke-width: 2.6; stroke-linejoin: round; stroke-linecap: round; }
+.wt-mark { stroke: var(--secondary); stroke-width: 1; stroke-dasharray: 3 3; }
+.wt-markdot { fill: var(--card); stroke: var(--primary); stroke-width: 2.5; }
+.wt-legend { display: flex; gap: 14px; justify-content: center; margin-top: 6px; font-size: 10.5px; color: var(--secondary); font-weight: 600; }
+.wt-legend .sw { display: inline-block; width: 14px; height: 3px; border-radius: 2px; vertical-align: middle; margin-right: 5px; }
+.wt-legend .sw.raw { background: #9db9db; } .wt-legend .sw.avg { background: var(--primary); }
+.wt-list { background: var(--card); border-radius: var(--radius); overflow: hidden; }
+.wt-item { display: flex; align-items: center; padding: 10px 6px 10px 14px; border-bottom: 0.5px solid var(--input-bg); font-size: 15px; }
+.wt-item:last-child { border-bottom: none; }
+.wt-item .dt { flex: 1; color: var(--text); }
+.wt-item .kg { font-weight: 700; margin-right: 6px; }
+.wt-del { border: none; background: none; color: var(--danger); font-size: 20px; width: 36px; height: 30px; cursor: pointer; }
 </style>
 </head>
 <body>
@@ -477,6 +511,7 @@ select.exc-name.empty { color: var(--secondary); font-weight: 600; }
       <button data-view="history" class="active">History</button>
       <button data-view="load">Load</button>
       <button data-view="programs">Programs</button>
+      <button data-view="weight">Weight</button>
     </div>
   </div>
 </div>
@@ -588,7 +623,7 @@ select.exc-name.empty { color: var(--secondary); font-weight: 600; }
 // ============================================================
 // CONFIG
 // ============================================================
-const VERSION = 6;
+const VERSION = 7;
 // Bodyweight used as the "load" weight for 0 kg sets (bodyweight moves, holds,
 // bands), so calisthenics contribute to the Load metric instead of counting 0.
 // Load metrics only; stored weights, the kg roll, last/best hints and the
@@ -606,7 +641,7 @@ const LS_EXLIB     = 'gymExLib';      // [ custom exercise names ]
 const LS_MIGR      = 'gymMigrations'; // { migrationKey: true }
 
 let viewMode = 'history';             // 'history' | 'load' | 'programs'
-try { const v = localStorage.getItem('gymView'); if (v === 'programs' || v === 'history' || v === 'load') viewMode = v; } catch (e) {}
+try { const v = localStorage.getItem('gymView'); if (v === 'programs' || v === 'history' || v === 'load' || v === 'weight') viewMode = v; } catch (e) {}
 
 // Weight-stepper increment: a device-local UI preference (same scope as gymView,
 // never synced to the cloud). There is a global default (the last step chosen)
@@ -1182,6 +1217,7 @@ function render() {
   refreshExLib();
   if (viewMode === 'programs') renderPrograms();
   else if (viewMode === 'load') renderLoad();
+  else if (viewMode === 'weight') renderWeight();
   else renderHistory();
 }
 
@@ -1502,10 +1538,233 @@ function renderPrograms() {
   document.getElementById('addProgram').addEventListener('click', () => openProgram(null));
 }
 
+// ============================================================
+// WEIGHT (body-weight log, own tab). Data: gymTracker/weight = { 'YYYY-MM-DD': kg }.
+// Fed by the in-app form and by a Siri Shortcut that PATCHes today's value.
+// ============================================================
+const LS_WEIGHTS = 'gymWeights';
+const WT_RANGES = [['1M', 30], ['3M', 91], ['1Y', 365], ['All', 0]];
+let WEIGHTS = {};
+try { WEIGHTS = cleanWeights(JSON.parse(localStorage.getItem(LS_WEIGHTS) || '{}')); } catch (e) {}
+let wtRange = '1Y';
+try { const r = localStorage.getItem('gymWeightRange'); if (WT_RANGES.some(x => x[0] === r)) wtRange = r; } catch (e) {}
+
+// Accepts numbers or strings ("75,2" from an Italian Siri), keeps 20..300 kg, 1 decimal.
+function parseKg(v) {
+  if (v && typeof v === 'object') v = v.kg != null ? v.kg : v.value;
+  if (typeof v === 'string') v = v.trim().replace(',', '.').replace(/[^0-9.]/g, '');
+  if (v === '' || v == null) return null;
+  const n = Number(v);
+  return isFinite(n) && n >= 20 && n <= 300 ? Math.round(n * 10) / 10 : null;
+}
+function cleanWeights(o) {
+  const out = {};
+  if (o && typeof o === 'object') Object.keys(o).forEach(k => {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(k)) return;
+    const n = parseKg(o[k]); if (n != null) out[k] = n;
+  });
+  return out;
+}
+function saveWeightsLocal() { try { localStorage.setItem(LS_WEIGHTS, JSON.stringify(WEIGHTS)); } catch (e) {} }
+function weightInputFocused() { const a = document.activeElement; return !!(a && (a.id === 'wtInput' || a.id === 'wtDate')); }
+function fmtKg(n) { return n == null ? '–' : Number(n).toFixed(1); }
+function isoToMs(iso) { const [y, m, d] = iso.split('-').map(Number); return new Date(y, m - 1, d).getTime(); }
+function isoMinusDays(iso, n) { const d = new Date(isoToMs(iso)); d.setDate(d.getDate() - n); const tz = d.getTimezoneOffset() * 60000; return new Date(d - tz).toISOString().slice(0, 10); }
+function shortDate(iso, withYear) {
+  const [y, m, d] = iso.split('-').map(Number);
+  return new Date(y, m - 1, d).toLocaleDateString('en-GB', withYear ? { day: 'numeric', month: 'short', year: '2-digit' } : { day: 'numeric', month: 'short' });
+}
+// value on or before a date (latest entry not after it)
+function weightOnOrBefore(dates, iso) {
+  let lo = 0, hi = dates.length - 1, ans = -1;
+  while (lo <= hi) { const mid = (lo + hi) >> 1; if (dates[mid] <= iso) { ans = mid; lo = mid + 1; } else hi = mid - 1; }
+  return ans < 0 ? null : WEIGHTS[dates[ans]];
+}
+function deltaPill(cur, past, label) {
+  let v = '–', cls = '';
+  if (cur != null && past != null) {
+    const d = Math.round((cur - past) * 10) / 10;
+    v = (d > 0 ? '+' : d < 0 ? '−' : '±') + Math.abs(d).toFixed(1);
+    cls = d > 0 ? 'up' : d < 0 ? 'down' : '';
+  }
+  return `<div class="stat-pill"><div class="v wt-d ${cls}">${v}</div><div class="l">${label}</div></div>`;
+}
+
+function renderWeight() {
+  const dates = Object.keys(WEIGHTS).sort();
+  const today = todayStr();
+  const last = dates.length ? dates[dates.length - 1] : null;
+  const lastKg = last ? WEIGHTS[last] : null;
+  const prefill = WEIGHTS[today] != null ? WEIGHTS[today] : lastKg;
+
+  let html = `
+    <div class="stats-card">
+      <div class="stats-head"><span class="stats-title">Log weight</span>
+        <input type="date" id="wtDate" class="wt-date" value="${today}" max="${today}"></div>
+      <div class="wt-row">
+        <button class="wt-step" data-d="-0.1" aria-label="minus 0.1">−</button>
+        <div class="wt-field"><input id="wtInput" type="text" inputmode="decimal" autocomplete="off" value="${prefill != null ? fmtKg(prefill) : ''}" placeholder="kg"><span>kg</span></div>
+        <button class="wt-step" data-d="0.1" aria-label="plus 0.1">+</button>
+        <button class="wt-save" id="wtSave">Save</button>
+      </div>
+    </div>`;
+
+  if (!dates.length) {
+    html += `<div class="empty-state">No weight logged yet.<br>Save one above or say "Peso" to Siri.</div>`;
+    viewEl.innerHTML = html; wireWeightView(); return;
+  }
+
+  html += `
+    <div class="stats-card">
+      <div class="load-total">
+        <div><span class="v">${fmtKg(lastKg)}</span><span class="u">kg</span></div>
+        <div class="l">${last === today ? 'Today' : esc(fmtDate(last)) + (last.slice(0, 4) !== today.slice(0, 4) ? ' ' + last.slice(0, 4) : '')}</div>
+      </div>
+      <div class="stats-foot">
+        ${deltaPill(lastKg, weightOnOrBefore(dates, isoMinusDays(last, 7)), 'vs 7 days')}
+        ${deltaPill(lastKg, weightOnOrBefore(dates, isoMinusDays(last, 30)), 'vs 30 days')}
+        ${deltaPill(lastKg, weightOnOrBefore(dates, isoMinusDays(last, 365)), 'vs 1 year')}
+      </div>
+    </div>`;
+
+  html += `
+    <div class="chart-card">
+      <div class="chart-head"><span class="chart-title">Trend</span>
+        <div class="seg wt-range" id="wtRange" style="margin-left:auto;">${WT_RANGES.map(([k]) => `<button data-r="${k}" class="${k === wtRange ? 'active' : ''}">${k}</button>`).join('')}</div>
+      </div>
+      <div class="wt-readout" id="wtReadout">&nbsp;</div>
+      <div id="wtChart" class="wt-chart"></div>
+      <div class="wt-legend"><span><i class="sw raw"></i>daily</span><span><i class="sw avg"></i>7-day average</span></div>
+      <div class="stats-foot" id="wtRangeStats"></div>
+    </div>`;
+
+  const recent = dates.slice(-20).reverse();
+  html += `<div class="month-sep">Recent entries</div><div class="wt-list">` + recent.map(d =>
+    `<div class="wt-item"><span class="dt">${esc(fmtDate(d))}${d.slice(0, 4) !== today.slice(0, 4) ? ' ' + d.slice(0, 4) : ''}</span><span class="kg">${fmtKg(WEIGHTS[d])} kg</span><button class="wt-del" data-d="${d}" aria-label="delete">×</button></div>`
+  ).join('') + `</div>
+    <div class="mini-note" style="margin:10px 4px 0;">${dates.length} entries since ${esc(shortDate(dates[0], true))}. Say <b>"Peso"</b> to Siri to log today's weight.</div>`;
+
+  viewEl.innerHTML = html;
+  wireWeightView();
+  drawWeightChart();
+}
+
+function wireWeightView() {
+  const inp = document.getElementById('wtInput');
+  const dt = document.getElementById('wtDate');
+  viewEl.querySelectorAll('.wt-step').forEach(b => b.addEventListener('click', () => {
+    const cur = parseKg(inp.value);
+    const base = cur != null ? cur : (parseKg(Object.values(WEIGHTS).slice(-1)[0]) || 75);
+    inp.value = fmtKg(Math.round((base + Number(b.dataset.d)) * 10) / 10);
+  }));
+  document.getElementById('wtSave').addEventListener('click', saveWeightEntry);
+  inp.addEventListener('keydown', e => { if (e.key === 'Enter') saveWeightEntry(); });
+  dt.addEventListener('change', () => { const v = WEIGHTS[dt.value]; if (v != null) inp.value = fmtKg(v); });
+  viewEl.querySelectorAll('#wtRange button').forEach(b => b.addEventListener('click', () => {
+    wtRange = b.dataset.r; try { localStorage.setItem('gymWeightRange', wtRange); } catch (e) {}
+    viewEl.querySelectorAll('#wtRange button').forEach(x => x.classList.toggle('active', x === b));
+    drawWeightChart();
+  }));
+  viewEl.querySelectorAll('.wt-del').forEach(b => b.addEventListener('click', () => {
+    const d = b.dataset.d;
+    if (!confirm(`Delete ${fmtDate(d)} ${d.slice(0, 4)} (${fmtKg(WEIGHTS[d])} kg)?`)) return;
+    delete WEIGHTS[d]; saveWeightsLocal();
+    if (window.fb && window.fb.ready) window.fb.removeWeight(d);
+    render(); toast('Deleted');
+  }));
+}
+
+function saveWeightEntry() {
+  const d = (document.getElementById('wtDate').value || todayStr());
+  const n = parseKg(document.getElementById('wtInput').value);
+  if (n == null) { toast('Enter a weight in kg'); return; }
+  WEIGHTS[d] = n; saveWeightsLocal();
+  if (window.fb && window.fb.ready) window.fb.setWeight(d, n);
+  if (document.activeElement) document.activeElement.blur();
+  render(); toast(`Saved ${fmtKg(n)} kg`);
+}
+
+function drawWeightChart() {
+  const box = document.getElementById('wtChart');
+  if (!box) return;
+  const all = Object.keys(WEIGHTS).sort();
+  const days = (WT_RANGES.find(r => r[0] === wtRange) || [0, 0])[1];
+  const lastIso = all[all.length - 1];
+  const from = days ? isoMinusDays(lastIso, days) : all[0];
+  const ds = all.filter(d => d >= from);
+  const pts = ds.map(d => ({ d, t: isoToMs(d), kg: WEIGHTS[d] }));
+  // 7-day moving average: mean of entries in the 7 calendar days ending on each point
+  let j = 0, sum = 0;
+  const allPts = all.map(d => ({ t: isoToMs(d), kg: WEIGHTS[d] }));
+  const avgByT = {};
+  for (let i = 0; i < allPts.length; i++) {
+    sum += allPts[i].kg;
+    while (allPts[i].t - allPts[j].t > 6 * 86400000) { sum -= allPts[j].kg; j++; }
+    avgByT[allPts[i].t] = sum / (i - j + 1);
+  }
+  pts.forEach(p => p.avg = avgByT[p.t]);
+
+  const stats = document.getElementById('wtRangeStats');
+  if (stats) {
+    const ks = pts.map(p => p.kg);
+    const mean = ks.reduce((s, v) => s + v, 0) / (ks.length || 1);
+    stats.innerHTML = `<div class="stat-pill"><div class="v">${fmtKg(Math.min(...ks))}</div><div class="l">min</div></div>
+      <div class="stat-pill"><div class="v">${fmtKg(mean)}</div><div class="l">average</div></div>
+      <div class="stat-pill"><div class="v">${fmtKg(Math.max(...ks))}</div><div class="l">max</div></div>`;
+  }
+
+  const W = Math.max(260, box.clientWidth || 340), H = 200, pL = 34, pR = 8, pT = 8, pB = 22;
+  const t0 = pts[0].t, t1 = Math.max(pts[pts.length - 1].t, t0 + 86400000);
+  let lo = Math.min(...pts.map(p => Math.min(p.kg, p.avg))), hi = Math.max(...pts.map(p => Math.max(p.kg, p.avg)));
+  const pad = Math.max(0.3, (hi - lo) * 0.08); lo -= pad; hi += pad;
+  const stepY = [0.5, 1, 2, 5, 10].find(s => (hi - lo) / s <= 6) || 10;
+  const x = t => pL + (t - t0) / (t1 - t0) * (W - pL - pR);
+  const y = v => pT + (hi - v) / (hi - lo) * (H - pT - pB);
+
+  let g = '';
+  for (let v = Math.ceil(lo / stepY) * stepY; v <= hi; v += stepY) {
+    g += `<line x1="${pL}" x2="${W - pR}" y1="${y(v)}" y2="${y(v)}" class="wt-grid"/><text x="${pL - 5}" y="${y(v) + 3.5}" class="wt-ylab">${stepY < 1 ? v.toFixed(1) : v}</text>`;
+  }
+  const nX = Math.min(4, pts.length);
+  const spanDays = (t1 - t0) / 86400000;
+  for (let i = 0; i < nX; i++) {
+    const t = t0 + (t1 - t0) * (nX === 1 ? 0 : i / (nX - 1));
+    const dd = new Date(t); const tz = dd.getTimezoneOffset() * 60000;
+    const iso = new Date(dd - tz).toISOString().slice(0, 10);
+    const anchor = i === 0 ? 'start' : i === nX - 1 ? 'end' : 'middle';
+    g += `<text x="${x(t)}" y="${H - 6}" class="wt-xlab" text-anchor="${anchor}">${esc(spanDays > 200 ? shortDate(iso, true) : shortDate(iso))}</text>`;
+  }
+  const path = key => pts.map((p, i) => `${i ? 'L' : 'M'}${x(p.t).toFixed(1)},${y(p[key]).toFixed(1)}`).join('');
+  const dots = pts.length <= 120 ? pts.map(p => `<circle cx="${x(p.t).toFixed(1)}" cy="${y(p.kg).toFixed(1)}" r="2.2" class="wt-dot"/>`).join('') : '';
+  box.innerHTML = `<svg id="wtSvg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">
+    ${g}<path d="${path('kg')}" class="wt-raw"/>${dots}<path d="${path('avg')}" class="wt-avg"/>
+    <line id="wtMark" class="wt-mark" x1="0" x2="0" y1="${pT}" y2="${H - pB}" style="display:none"/>
+    <circle id="wtMarkDot" r="4.5" class="wt-markdot" style="display:none"/></svg>`;
+
+  const svg = document.getElementById('wtSvg'), mark = document.getElementById('wtMark'), mdot = document.getElementById('wtMarkDot'), ro = document.getElementById('wtReadout');
+  const show = p => {
+    mark.setAttribute('x1', x(p.t)); mark.setAttribute('x2', x(p.t)); mark.style.display = '';
+    mdot.setAttribute('cx', x(p.t)); mdot.setAttribute('cy', y(p.kg)); mdot.style.display = '';
+    ro.innerHTML = `${esc(fmtDate(p.d))} ${p.d.slice(0, 4)} · <b>${fmtKg(p.kg)} kg</b> · avg ${fmtKg(p.avg)}`;
+  };
+  const pick = ev => {
+    const r = svg.getBoundingClientRect(); const px = ev.clientX - r.left;
+    let best = pts[0], bd = Infinity;
+    pts.forEach(p => { const dd = Math.abs(x(p.t) - px); if (dd < bd) { bd = dd; best = p; } });
+    show(best);
+  };
+  svg.addEventListener('pointerdown', pick);
+  svg.addEventListener('pointermove', e => { if (e.pointerType === 'mouse' || e.buttons) pick(e); });
+  show(pts[pts.length - 1]);
+}
+window.addEventListener('resize', () => { if (viewMode === 'weight') drawWeightChart(); });
+
 function setView(mode) {
   viewMode = mode;
   try { localStorage.setItem('gymView', mode); } catch (e) {}
   document.querySelectorAll('#viewSeg button').forEach(b => b.classList.toggle('active', b.dataset.view === mode));
+  const fab = document.getElementById('fabNew');
+  if (fab) fab.style.display = mode === 'weight' ? 'none' : '';
   render();
 }
 
@@ -2309,7 +2568,7 @@ function toast(msg) {
 // BACKUP / IMPORT / RESET
 // ============================================================
 function buildExportObject() {
-  return { version: VERSION, exportedAt: new Date().toISOString(), workouts: WORKOUTS, programs: PROGRAMS, exLib: EXLIB };
+  return { version: VERSION, exportedAt: new Date().toISOString(), workouts: WORKOUTS, programs: PROGRAMS, exLib: EXLIB, weight: WEIGHTS };
 }
 function openTools() {
   document.getElementById('dataText').value = JSON.stringify(buildExportObject(), null, 2);
@@ -2324,10 +2583,15 @@ function importData() {
   EXLIB = Array.isArray(obj.exLib) ? obj.exLib : [];
   saveWorkoutsLocal(); saveProgramsLocal(); saveExlibLocal();
   if (window.fb && window.fb.ready) { window.fb.setWorkouts(WORKOUTS); window.fb.setPrograms(PROGRAMS); window.fb.setExlib(EXLIB); }
+  // weight history is replaced only when the JSON carries one (older backups don't)
+  if (obj.weight && typeof obj.weight === 'object') {
+    WEIGHTS = cleanWeights(obj.weight); saveWeightsLocal();
+    if (window.fb && window.fb.ready) window.fb.setWeights(WEIGHTS);
+  }
   closeModal('toolsModal'); render(); toast('Imported');
 }
 function resetAll() {
-  if (!confirm('Wipe all workouts and restore default programs? This clears synced data on every device.')) return;
+  if (!confirm('Wipe all workouts and restore default programs? This clears synced data on every device. Your weight history is kept.')) return;
   WORKOUTS = {}; PROGRAMS = clone(DEFAULT_PROGRAMS); EXLIB = [];
   try { localStorage.removeItem(LS_WORKOUTS); localStorage.removeItem(LS_PROGRAMS); localStorage.removeItem(LS_EXLIB); } catch (e) {}
   saveProgramsLocal();
@@ -2424,6 +2688,11 @@ window.onRemoteExlib = function (remote) {
   saveExlibLocal();
   refreshExLib();
 };
+window.onRemoteWeight = function (remote) {
+  WEIGHTS = cleanWeights(remote);
+  saveWeightsLocal();
+  if (viewMode === 'weight' && !weightInputFocused()) render();
+};
 window.onSyncStatus = setSyncStatus;
 // migration helpers (first-run push of local data when cloud node is empty)
 window.localWorkouts = function () { return WORKOUTS; };
@@ -2488,7 +2757,7 @@ init();
      ============================================================ -->
 <script type="module">
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
-import { getDatabase, ref, onValue, set, remove }
+import { getDatabase, ref, onValue, set, remove, update }
   from "https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js";
 
 const firebaseConfig = {
@@ -2515,7 +2784,11 @@ try {
     setPrograms:   (a)    => set(ref(db, `${NODE}/programs`), a || []).catch(console.error),
     setExlib:      (a)    => set(ref(db, `${NODE}/exLib`), a || []).catch(console.error),
     setMeta:       (o)    => set(ref(db, `${NODE}/meta`), o || {}).catch(console.error),
-    removeAll:     ()     => remove(ref(db, NODE)).catch(console.error)
+    setWeight:     (d, v) => set(ref(db, `${NODE}/weight/${d}`), v).catch(console.error),
+    removeWeight:  (d)    => remove(ref(db, `${NODE}/weight/${d}`)).catch(console.error),
+    setWeights:    (o)    => set(ref(db, `${NODE}/weight`), o || {}).catch(console.error),
+    // Reset wipes the training data only; the weight history (gymTracker/weight) stays.
+    removeAll:     ()     => update(ref(db, NODE), { workouts: null, programs: null, exLib: null, meta: null }).catch(console.error)
   };
 
   onValue(ref(db, ".info/connected"), s => window.onSyncStatus && window.onSyncStatus(s.val() ? "online" : "offline"));
@@ -2565,6 +2838,11 @@ try {
   // meta node (one-time migration flags); the classic side coordinates the run.
   onValue(ref(db, `${NODE}/meta`), snap => {
     window.onRemoteMeta && window.onRemoteMeta(snap.val() || {});
+  });
+
+  // body-weight log: { 'YYYY-MM-DD': kg } (Siri Shortcut PATCHes today's value here)
+  onValue(ref(db, `${NODE}/weight`), snap => {
+    window.onRemoteWeight && window.onRemoteWeight(snap.val() || {});
   });
 } catch (e) {
   console.error("Gym sync init failed:", e);
