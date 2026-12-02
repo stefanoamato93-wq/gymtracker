@@ -73,10 +73,23 @@ The header has four tabs: **History** (default), **Load**, **Programs** and
   day), a kg field (prefilled with today's value or the last one, accepts `75,2`
   or `75.2`), **−/+** buttons (0.1 kg) and **Save**. Saving a date that already
   has a value overwrites it (one value per day).
-- Summary card: latest weight and its date, plus **vs 7 days / vs 30 days /
-  vs 1 year** deltas (compared with the latest entry on or before that day).
-- **Trend** chart (SVG): light line = daily values, blue line = 7-day moving
-  average (mean of the entries in the 7 calendar days ending on each point).
+- Summary card: latest weight and its date, today's **moving average**, and
+  **vs 7 days / vs 30 days / vs 1 year** deltas. Since v8 the deltas are
+  **moving average vs moving average**: average on the latest day minus the
+  average on the latest logged day on or before (latest − N days).
+- **Moving-average settings** (v8), under the chart: window **3 / 5 / 7 / 14 /
+  30 days** and type **Simple** (mean of the entries in the N calendar days
+  ending on each day) or **Exponential** (alpha = 2/(N+1) per day; a gap of g
+  days counts as g steps). Default 7 days, Simple. Saved in Firebase
+  `gymTracker/weightSettings` `{days, type}` so every device uses the same one
+  (cache `gymWeightMA`). Code: `WT_MA`, `cleanMa`, `setWeightMa`,
+  `weightAvgMap(dates)`; the chart, deltas, readout and export all use it.
+- **⬇ Export Excel** (v8): real `.xlsx` built in the browser with SheetJS
+  (loaded from cdn.sheetjs.com on first click, needs internet). One sheet
+  "Weight": Date (dd/mm/yyyy), Weight (kg), moving average with the current
+  setting. File name `weight_YYYY-MM-DD_HHMM.xlsx`. Code: `exportWeightXlsx`.
+- **Trend** chart (SVG): light line = daily values, blue line = moving average
+  (current setting, computed on the whole history).
   Range **1M / 3M / 1Y / All** (remembered on the device, `gymWeightRange`).
   Tap or drag on the chart to read a day (date, kg, average). Min / average /
   max pills for the range below it.

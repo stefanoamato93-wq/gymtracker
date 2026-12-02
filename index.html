@@ -496,6 +496,15 @@ select.exc-name.empty { color: var(--secondary); font-weight: 600; }
 .wt-item:last-child { border-bottom: none; }
 .wt-item .dt { flex: 1; color: var(--text); }
 .wt-item .kg { font-weight: 700; margin-right: 6px; }
+.wt-avgnow { font-size: 12.5px; color: var(--secondary); margin-top: 4px; }
+.wt-avgnow b { color: var(--primary); }
+.wt-note { font-size: 11px; color: var(--secondary); text-align: center; margin-top: 8px; }
+.wt-ma { border-top: 0.5px solid var(--input-bg); margin-top: 12px; padding-top: 10px; }
+.wt-ma-row { display: flex; align-items: center; gap: 8px; margin-bottom: 7px; }
+.wt-ma-row .lab { font-size: 12px; font-weight: 700; color: var(--secondary); flex: 0 0 82px; }
+.wt-ma-row .seg button { padding: 4px 9px; font-size: 12px; }
+.wt-export { display: block; width: 100%; margin-top: 12px; border: none; background: var(--card); color: var(--primary); font-size: 15px; font-weight: 700; padding: 12px; border-radius: var(--radius); cursor: pointer; }
+.wt-export:active { background: var(--input-bg); }
 .wt-del { border: none; background: none; color: var(--danger); font-size: 20px; width: 36px; height: 30px; cursor: pointer; }
 </style>
 </head>
@@ -623,7 +632,7 @@ select.exc-name.empty { color: var(--secondary); font-weight: 600; }
 // ============================================================
 // CONFIG
 // ============================================================
-const VERSION = 7;
+const VERSION = 8;
 // Bodyweight used as the "load" weight for 0 kg sets (bodyweight moves, holds,
 // bands), so calisthenics contribute to the Load metric instead of counting 0.
 // Load metrics only; stored weights, the kg roll, last/best hints and the
@@ -1574,11 +1583,54 @@ function shortDate(iso, withYear) {
   const [y, m, d] = iso.split('-').map(Number);
   return new Date(y, m - 1, d).toLocaleDateString('en-GB', withYear ? { day: 'numeric', month: 'short', year: '2-digit' } : { day: 'numeric', month: 'short' });
 }
-// value on or before a date (latest entry not after it)
-function weightOnOrBefore(dates, iso) {
+// latest logged date on or before iso (null if none)
+function dateOnOrBefore(dates, iso) {
   let lo = 0, hi = dates.length - 1, ans = -1;
   while (lo <= hi) { const mid = (lo + hi) >> 1; if (dates[mid] <= iso) { ans = mid; lo = mid + 1; } else hi = mid - 1; }
-  return ans < 0 ? null : WEIGHTS[dates[ans]];
+  return ans < 0 ? null : dates[ans];
+}
+
+// Moving-average settings, synced to gymTracker/weightSettings (same on every device).
+const WT_MA_DAYS = [3, 5, 7, 14, 30];
+const WT_MA_TYPES = [['sma', 'Simple'], ['ema', 'Exponential']];
+let WT_MA = { days: 7, type: 'sma' };
+function cleanMa(o) {
+  const d = Number(o && o.days), t = o && o.type;
+  return { days: WT_MA_DAYS.includes(d) ? d : 7, type: (t === 'ema' || t === 'sma') ? t : 'sma' };
+}
+try { WT_MA = cleanMa(JSON.parse(localStorage.getItem('gymWeightMA') || '{}')); } catch (e) {}
+function setWeightMa(patch) {
+  WT_MA = cleanMa(Object.assign({}, WT_MA, patch));
+  try { localStorage.setItem('gymWeightMA', JSON.stringify(WT_MA)); } catch (e) {}
+  if (window.fb && window.fb.ready) window.fb.setWeightSettings(WT_MA);
+  render();
+}
+function maLabel() { return `${WT_MA.days}-day ${WT_MA.type === 'ema' ? 'exponential' : 'simple'} average`; }
+// { iso: avg } for every logged day, using WT_MA.
+//  sma: mean of the entries in the N calendar days ending on that day.
+//  ema: exponential average, alpha = 2/(N+1) per day, gaps of g days weigh as g steps.
+function weightAvgMap(dates) {
+  const out = {};
+  if (!dates.length) return out;
+  const N = WT_MA.days;
+  if (WT_MA.type === 'ema') {
+    const k = 2 / (N + 1);
+    let ema = WEIGHTS[dates[0]], prevT = isoToMs(dates[0]);
+    dates.forEach(d => {
+      const t = isoToMs(d), g = Math.max(1, Math.round((t - prevT) / 86400000));
+      const a = 1 - Math.pow(1 - k, g);
+      ema = ema + a * (WEIGHTS[d] - ema); prevT = t; out[d] = ema;
+    });
+    return out;
+  }
+  let j = 0, sum = 0;
+  const ts = dates.map(isoToMs);
+  for (let i = 0; i < dates.length; i++) {
+    sum += WEIGHTS[dates[i]];
+    while (ts[i] - ts[j] > (N - 1) * 86400000) { sum -= WEIGHTS[dates[j]]; j++; }
+    out[dates[i]] = sum / (i - j + 1);
+  }
+  return out;
 }
 function deltaPill(cur, past, label) {
   let v = '–', cls = '';
@@ -1614,17 +1666,22 @@ function renderWeight() {
     viewEl.innerHTML = html; wireWeightView(); return;
   }
 
+  // deltas compare the moving average today with the moving average N days ago
+  const avg = weightAvgMap(dates);
+  const avgAgo = n => { const d = dateOnOrBefore(dates, isoMinusDays(last, n)); return d ? avg[d] : null; };
   html += `
     <div class="stats-card">
       <div class="load-total">
         <div><span class="v">${fmtKg(lastKg)}</span><span class="u">kg</span></div>
         <div class="l">${last === today ? 'Today' : esc(fmtDate(last)) + (last.slice(0, 4) !== today.slice(0, 4) ? ' ' + last.slice(0, 4) : '')}</div>
+        <div class="wt-avgnow">Average <b>${fmtKg(avg[last])} kg</b></div>
       </div>
       <div class="stats-foot">
-        ${deltaPill(lastKg, weightOnOrBefore(dates, isoMinusDays(last, 7)), 'vs 7 days')}
-        ${deltaPill(lastKg, weightOnOrBefore(dates, isoMinusDays(last, 30)), 'vs 30 days')}
-        ${deltaPill(lastKg, weightOnOrBefore(dates, isoMinusDays(last, 365)), 'vs 1 year')}
+        ${deltaPill(avg[last], avgAgo(7), 'vs 7 days')}
+        ${deltaPill(avg[last], avgAgo(30), 'vs 30 days')}
+        ${deltaPill(avg[last], avgAgo(365), 'vs 1 year')}
       </div>
+      <div class="wt-note">Changes use the ${esc(maLabel())}.</div>
     </div>`;
 
   html += `
@@ -1634,15 +1691,25 @@ function renderWeight() {
       </div>
       <div class="wt-readout" id="wtReadout">&nbsp;</div>
       <div id="wtChart" class="wt-chart"></div>
-      <div class="wt-legend"><span><i class="sw raw"></i>daily</span><span><i class="sw avg"></i>7-day average</span></div>
+      <div class="wt-legend"><span><i class="sw raw"></i>daily</span><span><i class="sw avg"></i>${esc(maLabel())}</span></div>
       <div class="stats-foot" id="wtRangeStats"></div>
+      <div class="wt-ma">
+        <div class="wt-ma-row"><span class="lab">Average over</span>
+          <div class="seg" id="wtMaDays">${WT_MA_DAYS.map(d => `<button data-d="${d}" class="${d === WT_MA.days ? 'active' : ''}">${d}d</button>`).join('')}</div></div>
+        <div class="wt-ma-row"><span class="lab">Type</span>
+          <div class="seg" id="wtMaType">${WT_MA_TYPES.map(([k, l]) => `<button data-t="${k}" class="${k === WT_MA.type ? 'active' : ''}">${l}</button>`).join('')}</div></div>
+        <div class="wt-note">${WT_MA.type === 'ema'
+          ? `Exponential: recent days weigh more (factor 2/(${WT_MA.days}+1) per day).`
+          : `Simple: plain mean of the weights logged in the last ${WT_MA.days} days.`}</div>
+      </div>
     </div>`;
 
   const recent = dates.slice(-20).reverse();
   html += `<div class="month-sep">Recent entries</div><div class="wt-list">` + recent.map(d =>
     `<div class="wt-item"><span class="dt">${esc(fmtDate(d))}${d.slice(0, 4) !== today.slice(0, 4) ? ' ' + d.slice(0, 4) : ''}</span><span class="kg">${fmtKg(WEIGHTS[d])} kg</span><button class="wt-del" data-d="${d}" aria-label="delete">×</button></div>`
   ).join('') + `</div>
-    <div class="mini-note" style="margin:10px 4px 0;">${dates.length} entries since ${esc(shortDate(dates[0], true))}. Say <b>"Peso"</b> to Siri to log today's weight.</div>`;
+    <button class="wt-export" id="wtExport">⬇ Export Excel</button>
+    <div class="mini-note" style="margin:10px 4px 0;">${dates.length} entries since ${esc(shortDate(dates[0], true))}, saved in the cloud. Say <b>"Peso"</b> to Siri to log today's weight.</div>`;
 
   viewEl.innerHTML = html;
   wireWeightView();
@@ -1665,6 +1732,9 @@ function wireWeightView() {
     viewEl.querySelectorAll('#wtRange button').forEach(x => x.classList.toggle('active', x === b));
     drawWeightChart();
   }));
+  viewEl.querySelectorAll('#wtMaDays button').forEach(b => b.addEventListener('click', () => setWeightMa({ days: Number(b.dataset.d) })));
+  viewEl.querySelectorAll('#wtMaType button').forEach(b => b.addEventListener('click', () => setWeightMa({ type: b.dataset.t })));
+  const ex = document.getElementById('wtExport'); if (ex) ex.addEventListener('click', exportWeightXlsx);
   viewEl.querySelectorAll('.wt-del').forEach(b => b.addEventListener('click', () => {
     const d = b.dataset.d;
     if (!confirm(`Delete ${fmtDate(d)} ${d.slice(0, 4)} (${fmtKg(WEIGHTS[d])} kg)?`)) return;
@@ -1684,6 +1754,38 @@ function saveWeightEntry() {
   render(); toast(`Saved ${fmtKg(n)} kg`);
 }
 
+// Excel export (real .xlsx via SheetJS, loaded only on first click).
+function loadSheetJs() {
+  if (window.XLSX) return Promise.resolve(window.XLSX);
+  return new Promise((ok, ko) => {
+    const s = document.createElement('script');
+    s.src = 'https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js';
+    s.onload = () => ok(window.XLSX); s.onerror = () => ko(new Error('SheetJS load failed'));
+    document.head.appendChild(s);
+  });
+}
+async function exportWeightXlsx() {
+  const dates = Object.keys(WEIGHTS).sort();
+  if (!dates.length) { toast('Nothing to export'); return; }
+  let X;
+  try { X = await loadSheetJs(); } catch (e) { toast('Export needs internet'); return; }
+  const avg = weightAvgMap(dates);
+  const rows = [['Date', 'Weight (kg)', maLabel() + ' (kg)']];
+  dates.forEach(d => { const [y, m, dd] = d.split('-').map(Number); rows.push([new Date(y, m - 1, dd), WEIGHTS[d], Math.round(avg[d] * 100) / 100]); });
+  const ws = X.utils.aoa_to_sheet(rows, { cellDates: true });
+  for (let r = 1; r < rows.length; r++) {
+    const a = ws[X.utils.encode_cell({ r, c: 0 })]; if (a) a.z = 'dd/mm/yyyy';
+    const b = ws[X.utils.encode_cell({ r, c: 1 })]; if (b) b.z = '0.0';
+    const c = ws[X.utils.encode_cell({ r, c: 2 })]; if (c) c.z = '0.00';
+  }
+  ws['!cols'] = [{ wch: 12 }, { wch: 12 }, { wch: 34 }];
+  ws['!autofilter'] = { ref: `A1:C${rows.length}` };
+  const wb = X.utils.book_new(); X.utils.book_append_sheet(wb, ws, 'Weight');
+  const n = new Date(), p = v => String(v).padStart(2, '0');
+  X.writeFile(wb, `weight_${todayStr()}_${p(n.getHours())}${p(n.getMinutes())}.xlsx`);
+  toast('Exported');
+}
+
 function drawWeightChart() {
   const box = document.getElementById('wtChart');
   if (!box) return;
@@ -1693,16 +1795,9 @@ function drawWeightChart() {
   const from = days ? isoMinusDays(lastIso, days) : all[0];
   const ds = all.filter(d => d >= from);
   const pts = ds.map(d => ({ d, t: isoToMs(d), kg: WEIGHTS[d] }));
-  // 7-day moving average: mean of entries in the 7 calendar days ending on each point
-  let j = 0, sum = 0;
-  const allPts = all.map(d => ({ t: isoToMs(d), kg: WEIGHTS[d] }));
-  const avgByT = {};
-  for (let i = 0; i < allPts.length; i++) {
-    sum += allPts[i].kg;
-    while (allPts[i].t - allPts[j].t > 6 * 86400000) { sum -= allPts[j].kg; j++; }
-    avgByT[allPts[i].t] = sum / (i - j + 1);
-  }
-  pts.forEach(p => p.avg = avgByT[p.t]);
+  // moving average over the WHOLE history (so the first days of a range are right)
+  const avgMap = weightAvgMap(all);
+  pts.forEach(p => p.avg = avgMap[p.d]);
 
   const stats = document.getElementById('wtRangeStats');
   if (stats) {
@@ -2693,6 +2788,11 @@ window.onRemoteWeight = function (remote) {
   saveWeightsLocal();
   if (viewMode === 'weight' && !weightInputFocused()) render();
 };
+window.onRemoteWeightSettings = function (remote) {
+  WT_MA = cleanMa(remote);
+  try { localStorage.setItem('gymWeightMA', JSON.stringify(WT_MA)); } catch (e) {}
+  if (viewMode === 'weight' && !weightInputFocused()) render();
+};
 window.onSyncStatus = setSyncStatus;
 // migration helpers (first-run push of local data when cloud node is empty)
 window.localWorkouts = function () { return WORKOUTS; };
@@ -2787,6 +2887,7 @@ try {
     setWeight:     (d, v) => set(ref(db, `${NODE}/weight/${d}`), v).catch(console.error),
     removeWeight:  (d)    => remove(ref(db, `${NODE}/weight/${d}`)).catch(console.error),
     setWeights:    (o)    => set(ref(db, `${NODE}/weight`), o || {}).catch(console.error),
+    setWeightSettings: (o) => set(ref(db, `${NODE}/weightSettings`), o || {}).catch(console.error),
     // Reset wipes the training data only; the weight history (gymTracker/weight) stays.
     removeAll:     ()     => update(ref(db, NODE), { workouts: null, programs: null, exLib: null, meta: null }).catch(console.error)
   };
@@ -2843,6 +2944,11 @@ try {
   // body-weight log: { 'YYYY-MM-DD': kg } (Siri Shortcut PATCHes today's value here)
   onValue(ref(db, `${NODE}/weight`), snap => {
     window.onRemoteWeight && window.onRemoteWeight(snap.val() || {});
+  });
+  // moving-average settings { days, type } shared by all devices
+  onValue(ref(db, `${NODE}/weightSettings`), snap => {
+    const v = snap.val();
+    if (v) window.onRemoteWeightSettings && window.onRemoteWeightSettings(v);
   });
 } catch (e) {
   console.error("Gym sync init failed:", e);
